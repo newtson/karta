@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dalmuseet — Persbo 1869</title>
+  <link href="https://fonts.googleapis.com/css2?family=IM+Fell+English:ital@0;1&family=IM+Fell+English+SC&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing:border-box; margin:0; padding:0; }
+    html, body { width:100%; height:100%; background:#0a0806; overflow:hidden; font-family:'IM Fell English',serif; }
+
+    /* GRAIN */
+    #grain { position:fixed; inset:0; z-index:80; pointer-events:none;
+      background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 300 300' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.75' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.08'/%3E%3C/svg%3E");
+      opacity:0.45; mix-blend-mode:overlay; }
+
+    /* MAP CONTAINER */
+    #map-wrap {
+      position:fixed; inset:0;
+      display:flex; align-items:center; justify-content:center;
+    }
+
+    #map-inner {
+      position:relative;
+      width:100%; height:100%;
+    }
+
+    /* The actual museum map image */
+    #map-img {
+      position:absolute; inset:0;
+      width:100%; height:100%;
+      object-fit:contain;
+      object-position:center;
+      /* Sepia + aged effect */
+      filter: sepia(0.85) brightness(0.55) contrast(1.1);
+      opacity:0;
+      transition:opacity 2s ease;
+    }
+    #map-img.loaded { opacity:1; }
+
+    /* Overlay canvas for animations */
+    #map-canvas {
+      position:absolute; inset:0;
+      width:100%; height:100%;
+    }
+
+    /* VIGNETTE */
+    #vignette { position:fixed; inset:0; z-index:5; pointer-events:none;
+      background:radial-gradient(ellipse 80% 80% at 50% 50%, transparent 25%, rgba(0,0,0,0.75) 100%); }
+
+    /* HEADER */
+    #header {
+      position:fixed; top:0; left:0; right:0; z-index:20;
+      padding:1.2rem;
+      text-align:center;
+      background:linear-gradient(to bottom, rgba(0,0,0,0.7), transparent);
+      pointer-events:none;
+      opacity:0; transition:opacity 1.5s ease 1s;
+    }
+    #header.visible { opacity:1; }
+    #header h1 { font-family:'IM Fell English SC',serif; font-size:0.7rem; letter-spacing:0.22em; color:rgba(180,138,65,0.55); margin-bottom:0.2rem; }
+    #header p  { font-style:italic; font-size:0.65rem; color:rgba(180,138,65,0.28); }
+
+    /* LOCATION LABELS */
+    .loc-label {
+      position:absolute;
+      transform:translate(-50%, -50%);
+      z-index:15;
+      pointer-events:none;
+      text-align:center;
+      opacity:0;
+      transition:opacity 0.8s ease;
+    }
+    .loc-label.visible { opacity:1; }
+
+    .loc-label .label-text {
+      font-family:'IM Fell English SC',serif;
+      font-size:0.52rem;
+      letter-spacing:0.12em;
+      color:rgba(180,138,65,0.7);
+      white-space:nowrap;
+      text-shadow:0 0 8px rgba(0,0,0,0.9), 0 0 16px rgba(0,0,0,0.8);
+      margin-top:0.3rem;
+      display:block;
+    }
+
+    /* PULSE DOT */
+    .pulse-wrap {
+      position:relative;
+      width:16px; height:16px;
+      margin:0 auto;
+    }
+    .pulse-ring {
+      position:absolute; inset:0;
+      border-radius:50%;
+      border:1.5px solid;
+      animation:pulseRing 2.4s ease-out infinite;
+    }
+    .pulse-dot {
+      position:absolute;
+      top:50%; left:50%;
+      transform:translate(-50%,-50%);
+      width:6px; height:6px;
+      border-radius:50%;
+      animation:pulseDot 2.4s ease-in-out infinite;
+    }
+
+    @keyframes pulseRing {
+      0%   { transform:scale(1); opacity:0.8; }
+      80%  { transform:scale(2.2); opacity:0; }
+      100% { transform:scale(2.2); opacity:0; }
+    }
+    @keyframes pulseDot {
+      0%,100% { opacity:1; }
+      50%      { opacity:0.6; }
+    }
+
+    /* Color variants */
+    .loc-red  .pulse-ring { border-color:#8b2020; }
+    .loc-red  .pulse-dot  { background:#8b2020; box-shadow:0 0 4px rgba(139,32,32,0.6); }
+    .loc-gold .pulse-ring { border-color:#a07820; }
+    .loc-gold .pulse-dot  { background:#c09830; box-shadow:0 0 4px rgba(180,138,65,0.6); }
+    .loc-dim  .pulse-ring { border-color:#4a5a3a; }
+    .loc-dim  .pulse-dot  { background:#5a6a4a; }
+
+    /* M marker (memory) */
+    .loc-m .pulse-wrap { width:20px; height:20px; }
+    .loc-m .pulse-ring { border-color:rgba(180,138,65,0.9); border-width:1px; }
+    .loc-m .pulse-dot  { width:8px; height:8px; background:rgba(180,138,65,0.9); }
+    .loc-m .label-text { color:rgba(180,138,65,0.9); font-size:0.6rem; }
+
+    /* FOOTSTEP PATH */
+    #footstep-canvas {
+      position:absolute; inset:0;
+      width:100%; height:100%;
+      z-index:10;
+      pointer-events:none;
+    }
+
+    /* BOTTOM LEGEND */
+    #legend {
+      position:fixed; bottom:0; left:0; right:0; z-index:20;
+      padding:1rem 1.5rem;
+      display:flex; justify-content:center; gap:1.8rem;
+      background:linear-gradient(to top, rgba(0,0,0,0.65), transparent);
+      opacity:0; transition:opacity 1.5s ease 2s;
+    }
+    #legend.visible { opacity:1; }
+    .legend-item { display:flex; align-items:center; gap:0.4rem; }
+    .legend-dot { width:7px; height:7px; border-radius:50%; }
+    .legend-dot.red  { background:#8b2020; }
+    .legend-dot.gold { background:#c09830; }
+    .legend-dot.m    { background:rgba(180,138,65,0.9); }
+    .legend-item span { font-family:'IM Fell English SC',serif; font-size:0.5rem; letter-spacing:0.1em; color:rgba(160,120,55,0.5); }
+
+    /* ENTRY */
+    #entry {
+      position:fixed; inset:0; z-index:50;
+      background:#0a0806;
+      display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1.8rem;
+      cursor:pointer; transition:opacity 1.8s ease;
+    }
+    #entry.gone { opacity:0; pointer-events:none; }
+    #entry h2 { font-family:'IM Fell English SC',serif; font-size:0.65rem; letter-spacing:0.24em; color:rgba(180,138,65,0.35); }
+    #entry p { font-style:italic; font-size:0.72rem; color:rgba(200,165,110,0.18); text-align:center; max-width:240px; line-height:1.7; }
+    .entry-pulse { width:12px; height:12px; position:relative; margin:0 auto; }
+    .entry-pulse::before { content:''; position:absolute; inset:0; border-radius:50%; background:rgba(139,32,32,0.6); animation:pulseDot 2s ease-in-out infinite; }
+    .entry-pulse::after  { content:''; position:absolute; inset:0; border-radius:50%; border:1px solid rgba(139,32,32,0.5); animation:pulseRing 2s ease-out infinite; }
+  </style>
+</head>
+<body>
+<div id="grain"></div>
+
+<!-- ENTRY -->
+<div id="entry" onclick="startMap()">
+  <div class="entry-pulse"></div>
+  <h2>Dalmuseet &nbsp;·&nbsp; 1869</h2>
+  <p>En händelse har inträffat.<br>Välj era rum med omsorg.</p>
+</div>
+
+<div id="map-wrap">
+  <div id="map-inner">
+    <img id="map-img" src="DM_ritning.jpg" alt="Museets planritning" />
+    <canvas id="footstep-canvas"></canvas>
+    <canvas id="map-canvas"></canvas>
+  </div>
+</div>
+
+<div id="vignette"></div>
+
+<div id="header">
+  <h1>Dalmuseet &nbsp;·&nbsp; Planritning</h1>
+  <p>Persbo, Vika socken &nbsp;·&nbsp; Anno Domini 1869</p>
+</div>
+
+<!-- Location markers — positions as % of image -->
+<div id="markers"></div>
+
+<div id="legend">
+  <div class="legend-item"><div class="legend-dot red"></div><span>Utmaning</span></div>
+  <div class="legend-item"><div class="legend-dot gold"></div><span>Kunskap</span></div>
+  <div class="legend-item"><div class="legend-dot m"></div><span>Minne</span></div>
+</div>
+
+<script>
+// ── ROOM DEFINITIONS (positions as % of displayed image area)
+// These are approximate — adjust x/y after seeing on screen
+const ROOMS = [
+  { id:'tysta',      label:'Tysta rummet',   x:14,  y:75,  type:'red'  },
+  { id:'resande',    label:'Resande',        x:28,  y:72,  type:'gold' },
+  { id:'motesplats', label:'Mötesplats',     x:46,  y:42,  type:'gold' },
+  { id:'handlare',   label:'Handlare',       x:52,  y:56,  type:'gold' },
+  { id:'same',       label:'Same',           x:56,  y:76,  type:'gold' },
+  { id:'sjukvard',   label:'Sjukvård',       x:68,  y:76,  type:'gold' },
+  { id:'praster',    label:'Präster',        x:74,  y:68,  type:'gold' },
+  { id:'arvsratt',   label:'Arvsrätt',       x:86,  y:64,  type:'gold' },
+  { id:'samarbete',  label:'Samarbete',      x:68,  y:54,  type:'red'  },
+  { id:'minne',      label:'M',              x:54,  y:64,  type:'m'    },
+  { id:'maatta',     label:'Någon måtta',    x:44,  y:30,  type:'dim'  },
+];
+
+// ── FOOTSTEP PATH — sequence of waypoints [x%, y%]
+// A ghost path wandering through key rooms
+const FOOTPATH = [
+  [46, 42],   // mötesplats
+  [52, 56],   // handlare
+  [54, 64],   // minne M
+  [56, 76],   // same
+  [68, 76],   // sjukvård
+  [74, 68],   // präster
+  [86, 64],   // arvsrätt
+];
+
+let mapW = 0, mapH = 0, mapX = 0, mapY = 0;
+let animFrame = 0, footProgress = 0, lastStamp = 0;
+let started = false;
+
+function getImageBounds() {
+  const img = document.getElementById('map-img');
+  const wrap = document.getElementById('map-inner');
+  const ww = wrap.clientWidth, wh = wrap.clientHeight;
+  const iw = img.naturalWidth || 1358, ih = img.naturalHeight || 870;
+  const scale = Math.min(ww/iw, wh/ih);
+  const dw = iw * scale, dh = ih * scale;
+  mapW = dw; mapH = dh;
+  mapX = (ww - dw) / 2;
+  mapY = (wh - dh) / 2;
+}
+
+function pct(px, py) {
+  return { x: mapX + mapW * px/100, y: mapY + mapH * py/100 };
+}
+
+function placeMarkers() {
+  getImageBounds();
+  const container = document.getElementById('markers');
+  container.innerHTML = '';
+
+  ROOMS.forEach((r, i) => {
+    const div = document.createElement('div');
+    div.className = `loc-label loc-${r.type}`;
+    div.id = 'loc-' + r.id;
+
+    const pos = pct(r.x, r.y);
+    div.style.left = pos.x + 'px';
+    div.style.top  = pos.y + 'px';
+    div.style.position = 'fixed';
+    div.style.zIndex = '15';
+    div.style.transform = 'translate(-50%,-50%)';
+    div.style.pointerEvents = 'none';
+
+    div.innerHTML = `
+      <div class="pulse-wrap">
+        <div class="pulse-ring" style="animation-delay:${i*0.18}s"></div>
+        <div class="pulse-dot"  style="animation-delay:${i*0.18}s"></div>
+      </div>
+      <span class="label-text">${r.label}</span>
+    `;
+
+    container.appendChild(div);
+
+    // Stagger reveal
+    setTimeout(() => div.classList.add('visible'), 800 + i * 180);
+  });
+}
+
+// ── FOOTSTEP ANIMATION
+function lerp(a, b, t) { return a + (b-a)*t; }
+
+function drawFootsteps(timestamp) {
+  if (!started) return;
+  const canvas = document.getElementById('footstep-canvas');
+  const ctx = canvas.getContext('2d');
+  canvas.width  = canvas.offsetWidth;
+  canvas.height = canvas.offsetHeight;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  if (!lastStamp) lastStamp = timestamp;
+  const dt = timestamp - lastStamp;
+  lastStamp = timestamp;
+
+  // Total path length in segments
+  const totalSegs = FOOTPATH.length - 1;
+  footProgress += dt * 0.00012; // speed
+  if (footProgress > totalSegs) footProgress = 0;
+
+  const seg   = Math.floor(footProgress);
+  const t     = footProgress - seg;
+  const segIdx = Math.min(seg, totalSegs - 1);
+
+  const p1 = pct(...FOOTPATH[segIdx]);
+  const p2 = pct(...FOOTPATH[Math.min(segIdx+1, FOOTPATH.length-1)]);
+
+  const headX = lerp(p1.x, p2.x, t);
+  const headY = lerp(p1.y, p2.y, t);
+
+  // Draw trail — fading line of dots
+  for (let i = 0; i < 28; i++) {
+    const trailT = footProgress - i * 0.06;
+    if (trailT < 0) break;
+    const tSeg = Math.floor(trailT);
+    const tt   = trailT - tSeg;
+    const tIdx = Math.min(tSeg, FOOTPATH.length - 2);
+    if (tIdx < 0) break;
+
+    const tp1 = pct(...FOOTPATH[tIdx]);
+    const tp2 = pct(...FOOTPATH[Math.min(tIdx+1, FOOTPATH.length-1)]);
+
+    const tx = lerp(tp1.x, tp2.x, tt);
+    const ty = lerp(tp1.y, tp2.y, tt);
+
+    const alpha = (1 - i/28) * 0.55;
+    const size  = i % 2 === 0 ? 3 : 2.5; // alternate feet
+
+    ctx.beginPath();
+    ctx.ellipse(tx + (i%2===0 ? 2 : -2), ty, size, size*0.6, 0.3, 0, Math.PI*2);
+    ctx.fillStyle = `rgba(139,32,32,${alpha})`;
+    ctx.fill();
+  }
+
+  // Leading glow
+  const grd = ctx.createRadialGradient(headX, headY, 0, headX, headY, 12);
+  grd.addColorStop(0, 'rgba(180,100,50,0.35)');
+  grd.addColorStop(1, 'rgba(180,100,50,0)');
+  ctx.beginPath();
+  ctx.arc(headX, headY, 12, 0, Math.PI*2);
+  ctx.fillStyle = grd;
+  ctx.fill();
+
+  animFrame = requestAnimationFrame(drawFootsteps);
+}
+
+function startMap() {
+  document.getElementById('entry').classList.add('gone');
+
+  const img = document.getElementById('map-img');
+  img.classList.add('loaded');
+
+  document.getElementById('header').classList.add('visible');
+  document.getElementById('legend').classList.add('visible');
+
+  setTimeout(() => {
+    placeMarkers();
+    started = true;
+    requestAnimationFrame(drawFootsteps);
+  }, 600);
+}
+
+// Resize handler
+window.addEventListener('resize', () => {
+  if (started) placeMarkers();
+});
+
+// Preload image
+window.addEventListener('DOMContentLoaded', () => {
+  const img = document.getElementById('map-img');
+  img.onload = () => {};
+});
+</script>
+</body>
+</html>
